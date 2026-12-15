@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101827">
-<title>VINCI R03</title>
+<title>VINCI R04</title>
 <style>
 :root{color-scheme:dark;--bg:#101827;--panel:#1b2638;--muted:#9eacc0;--line:#334158;--accent:#53d6a0;--warn:#f5c56b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f7fb;font:16px system-ui,sans-serif;padding:18px;max-width:620px;margin:auto}
@@ -20,7 +20,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
 </style>
 </head>
 <body>
-<h1>VINCI</h1><p class="sub">Registro semiautomático de corridas · R03</p>
+<h1>VINCI</h1><p class="sub">Registro semiautomático de corridas · R04</p>
 <section class="panel">
  <div class="small">ESTADO ATUAL</div><div id="status" class="status">Fora de expediente</div>
  <p id="detail">Inicie o trabalho para começar a observação por GPS.</p>
@@ -47,11 +47,11 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
  <button id="export" class="secondary">EXPORTAR HISTÓRICO (.JSON)</button>
  <button id="clear" class="secondary">APAGAR DADOS DESTE APARELHO</button>
 </section>
-<p class="small notice">R03: filtro GPS reforçado para evitar distância falsa por oscilação do sinal. Os dados ficam neste aparelho. O GPS só é observado enquanto esta página permanece aberta e o navegador permite a localização. Mantenha a tela/página ativa durante o expediente. Ainda não é monitoramento Android contínuo. A detecção é uma sugestão: confirme cada fim de corrida.</p>
+<p class="small notice">R04: filtro GPS ajustado para reduzir perdas de deslocamentos reais sem somar oscilações pequenas. Os dados ficam neste aparelho. O GPS só é observado enquanto esta página permanece aberta e o navegador permite a localização. Mantenha a tela/página ativa durante o expediente. Ainda não é monitoramento Android contínuo. Após 2 minutos parado, o VINCI pergunta se a corrida terminou. Nada é encerrado sem sua confirmação.</p>
 <script>
 (()=> {
  const $=id=>document.getElementById(id),KEY='vinci_r02_data',OLD='vinci_r01_data';
- const cfg={stopMs:8*60*1000,moveKmh:7,pauseMs:60*60*1000,maxAccuracy:20,maxJump:250,minStep:8,minDerivedSpeed:1.5,minGpsSpeed:2.0};
+ const cfg={stopMs:2*60*1000,moveKmh:7,pauseMs:60*60*1000,maxAccuracy:25,maxJump:250,minStep:3,minDerivedSpeed:0.7,minGpsSpeed:0.7};
  const fresh=()=>({status:'off',events:[],trips:[],workStartedAt:null,pauseUntil:null,currentTrip:null});
  function load(){
   try{const saved=localStorage.getItem(KEY);if(saved)return {...fresh(),...JSON.parse(saved)};}catch(e){}
@@ -97,10 +97,12 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
    let delta=0;
    if(last&&p.acc<=cfg.maxAccuracy&&last.acc<=cfg.maxAccuracy){
     const dt=Math.max(0.5,(p.ts-last.ts)/1000),d=haversine(last,p),derivedSpeed=d/dt;
-    const uncertainty=Math.max(cfg.minStep,(p.acc+last.acc)*1.0);
+    const uncertainty=Math.max(cfg.minStep,Math.min(10,(p.acc+last.acc)*0.35));
     const reportedSpeed=p.speed==null?null:p.speed;
-    const credible=d>=uncertainty&&d<=cfg.maxJump&&derivedSpeed>=cfg.minDerivedSpeed&&(reportedSpeed===null||reportedSpeed>=cfg.minGpsSpeed);
-    if(credible){delta=d;sessionMeters+=d;if(data.currentTrip)data.currentTrip.meters+=d;last=p;}
+    const speedEvidence=derivedSpeed>=cfg.minDerivedSpeed||(reportedSpeed!==null&&reportedSpeed>=cfg.minGpsSpeed);
+    const credible=d>=uncertainty&&d<=cfg.maxJump&&speedEvidence;
+    if(credible){delta=d;sessionMeters+=d;if(data.currentTrip)data.currentTrip.meters+=d;}
+    last=p;
    }else if(!last||p.acc<=cfg.maxAccuracy){last=p;}
    $('distance').textContent=metersText(sessionMeters);
    if(data.status==='pause'){if(Date.now()>=data.pauseUntil){data.pauseUntil=null;setStatus('work');addEvent('Pausa de 60 minutos encerrada automaticamente');}return;}
@@ -109,7 +111,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
    if(data.status==='work'&&moving){startTrip();return;}
    if(data.status==='trip'){
     if(moving){stopSince=null;$('stopped').textContent='--';}
-    else{if(stopSince===null)stopSince=Date.now();const elapsed=Date.now()-stopSince;$('stopped').textContent=fmtMs(elapsed);if(elapsed>=cfg.stopMs&&!alertOpen){$('alertTitle').textContent='Possível fim de corrida';$('alertText').textContent='O veículo está parado há pelo menos 8 minutos. Você terminou esta corrida?';showAlert();}}
+    else{if(stopSince===null)stopSince=Date.now();const elapsed=Date.now()-stopSince;$('stopped').textContent=fmtMs(elapsed);if(elapsed>=cfg.stopMs&&!alertOpen){$('alertTitle').textContent='Possível fim de corrida';$('alertText').textContent='O veículo está parado há pelo menos 2 minutos. A corrida terminou ou você continua?';showAlert();}}
    }
    save();
   },err=>{$('gps').textContent='Erro '+err.code;addEvent('Falha na leitura do GPS',{message:err.message});},{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
@@ -119,7 +121,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
  $('resume').onclick=()=>{if(data.status!=='pause')return;data.pauseUntil=null;last=null;stopSince=null;addEvent('Trabalho retomado manualmente');setStatus('work');};
  $('yes').onclick=()=>{finishTrip();hideAlert();};
  $('no').onclick=()=>{addEvent('Motorista confirmou que continua trabalhando');stopSince=null;hideAlert();$('stopped').textContent='--';};
- $('export').onclick=()=>{const payload={app:'VINCI',version:'R03',exportedAt:now(),data};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='vinci-historico-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ $('export').onclick=()=>{const payload={app:'VINCI',version:'R04',exportedAt:now(),data};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='vinci-historico-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
  $('clear').onclick=()=>{if(confirm('Apagar os dados R02 salvos neste aparelho? A exportação é recomendada antes. Os dados R01 não serão apagados.')){localStorage.removeItem(KEY);data=fresh();sessionMeters=0;stopSince=null;last=null;hideAlert();render();renderLog();$('distance').textContent='0 m';$('stopped').textContent='--';}};
  document.addEventListener('visibilitychange',()=>{if(document.hidden&&data.status!=='off')addEvent('Página saiu de primeiro plano; GPS pode ser suspenso pelo navegador');});
  render();renderLog();

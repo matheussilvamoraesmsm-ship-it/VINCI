@@ -85,7 +85,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
  function finishTrip(){
   if(!data.currentTrip){setStatus('work');return;}
   const t={...data.currentTrip,finishedAt:now(),finishLocal:local(),durationMs:Date.now()-Date.parse(data.currentTrip.startedAt)};
-  data.trips.unshift(t);data.currentTrip=null;stopSince=null;sessionMeters=0;setStatus('work');addEvent('Corrida finalizada',{meters:t.meters,durationMs:t.durationMs});$('stopped').textContent='--';render();
+  data.trips.unshift(t);data.firstTripStarted=true;data.currentTrip=null;stopSince=null;sessionMeters=0;setStatus('work');addEvent('Corrida finalizada',{meters:t.meters,durationMs:t.durationMs});$('stopped').textContent='--';render();
  }
  function startGps(){
   if(!navigator.geolocation){$('gps').textContent='Indisponível';return;}
@@ -95,9 +95,9 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
    const p={lat:pos.coords.latitude,lon:pos.coords.longitude,acc:pos.coords.accuracy,speed:pos.coords.speed,ts:pos.timestamp||Date.now()};
    const kmh=p.speed==null?null:p.speed*3.6;$('gps').textContent='OK ±'+Math.round(p.acc)+'m';$('speed').textContent=kmh===null?'--':kmh.toFixed(1);
    if(!data.geofence&&data.status==='work'&&p.acc<=cfg.maxAccuracy){data.geofence={lat:p.lat,lon:p.lon,radius:cfg.fenceRadius,passed:false,createdAt:now()};addEvent('Ponto-base GPS registrado para início do expediente',{radiusMeters:cfg.fenceRadius,accuracyMeters:Math.round(p.acc)});render();}
-   let delta=0;
+   let delta=0,derivedKmh=0;
    if(last&&p.acc<=cfg.maxAccuracy&&last.acc<=cfg.maxAccuracy){
-    const dt=Math.max(0.5,(p.ts-last.ts)/1000),d=haversine(last,p),derivedSpeed=d/dt;
+    const dt=Math.max(0.5,(p.ts-last.ts)/1000),d=haversine(last,p),derivedSpeed=d/dt;derivedKmh=derivedSpeed*3.6;
     const uncertainty=Math.max(cfg.minStep,Math.min(10,(p.acc+last.acc)*0.35));
     const reportedSpeed=p.speed==null?null:p.speed;
     const speedEvidence=derivedSpeed>=cfg.minDerivedSpeed||(reportedSpeed!==null&&reportedSpeed>=cfg.minGpsSpeed);
@@ -108,7 +108,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
    $('distance').textContent=metersText(sessionMeters);
    if(data.status==='pause'){if(Date.now()>=data.pauseUntil){data.pauseUntil=null;setStatus('work');addEvent('Pausa de 60 minutos encerrada automaticamente');}return;}
    if(!['work','trip'].includes(data.status))return;
-   const moving=kmh!==null?kmh>cfg.moveKmh:delta>=4;
+   const moving=kmh!==null?kmh>cfg.moveKmh:derivedKmh>cfg.moveKmh;
    if(data.status==='work'&&data.geofence&&!data.geofence.passed){const fromBase=haversine(data.geofence,p);if(fromBase>data.geofence.radius){data.geofence.passed=true;addEvent('Saída do raio da área-base detectada',{distanceMeters:Math.round(fromBase),radiusMeters:data.geofence.radius});render();}}
    if(data.status==='work'&&moving&&((data.firstTripStarted===true)||(data.geofence&&data.geofence.passed))){startTrip();return;}
    if(data.status==='trip'){

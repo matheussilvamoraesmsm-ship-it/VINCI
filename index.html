@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101827">
-<title>VINCI R04</title>
+<title>VINCI R05</title>
 <style>
 :root{color-scheme:dark;--bg:#101827;--panel:#1b2638;--muted:#9eacc0;--line:#334158;--accent:#53d6a0;--warn:#f5c56b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f7fb;font:16px system-ui,sans-serif;padding:18px;max-width:620px;margin:auto}
@@ -20,7 +20,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
 </style>
 </head>
 <body>
-<h1>VINCI</h1><p class="sub">Registro semiautomático de corridas · R04</p>
+<h1>VINCI</h1><p class="sub">Registro semiautomático de corridas · R05</p>
 <section class="panel">
  <div class="small">ESTADO ATUAL</div><div id="status" class="status">Fora de expediente</div>
  <p id="detail">Inicie o trabalho para começar a observação por GPS.</p>
@@ -47,11 +47,11 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
  <button id="export" class="secondary">EXPORTAR HISTÓRICO (.JSON)</button>
  <button id="clear" class="secondary">APAGAR DADOS DESTE APARELHO</button>
 </section>
-<p class="small notice">R04: filtro GPS ajustado para reduzir perdas de deslocamentos reais sem somar oscilações pequenas. Os dados ficam neste aparelho. O GPS só é observado enquanto esta página permanece aberta e o navegador permite a localização. Mantenha a tela/página ativa durante o expediente. Ainda não é monitoramento Android contínuo. Após 2 minutos parado, o VINCI pergunta se a corrida terminou. Nada é encerrado sem sua confirmação.</p>
+<p class="small notice">R05: a primeira corrida só começa ao sair do raio de 200 metros do ponto onde o expediente foi iniciado e atingir mais de 7 km/h. Depois da primeira corrida, novos deslocamentos acima de 7 km/h podem iniciar corridas em qualquer local. Os dados ficam neste aparelho. O GPS só é observado enquanto esta página permanece aberta e o navegador permite a localização. Mantenha a tela/página ativa durante o expediente. Ainda não é monitoramento Android contínuo. Após 2 minutos parado, o VINCI pergunta se a corrida terminou. Nada é encerrado sem sua confirmação.</p>
 <script>
 (()=> {
  const $=id=>document.getElementById(id),KEY='vinci_r02_data',OLD='vinci_r01_data';
- const cfg={stopMs:2*60*1000,moveKmh:7,pauseMs:60*60*1000,maxAccuracy:25,maxJump:250,minStep:3,minDerivedSpeed:0.7,minGpsSpeed:0.7};
+ const cfg={stopMs:2*60*1000,moveKmh:7,fenceRadius:200,pauseMs:60*60*1000,maxAccuracy:25,maxJump:250,minStep:3,minDerivedSpeed:0.7,minGpsSpeed:0.7};
  const fresh=()=>({status:'off',events:[],trips:[],workStartedAt:null,pauseUntil:null,currentTrip:null});
  function load(){
   try{const saved=localStorage.getItem(KEY);if(saved)return {...fresh(),...JSON.parse(saved)};}catch(e){}
@@ -68,9 +68,9 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
  function haversine(a,b){const R=6371000,rad=x=>x*Math.PI/180,d1=rad(b.lat-a.lat),d2=rad(b.lon-a.lon),v=Math.sin(d1/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(d2/2)**2;return 2*R*Math.asin(Math.sqrt(v));}
  function setStatus(s){data.status=s;save();render();}
  function render(){
-  const names={off:'Fora de expediente',work:'Trabalhando',pause:'Em pausa',trip:'Corrida em andamento'};
+  const names={off:'Fora de expediente',work:'Aguardando saída da área-base',pause:'Em pausa',trip:'Corrida em andamento'};
   $('status').textContent=names[data.status]||'Fora de expediente';
-  $('detail').textContent=data.status==='work'?'Aguardando deslocamento para identificar uma corrida.':data.status==='trip'?'Deslocamento detectado. Aguardando uma parada para sugerir o fim da corrida.':data.status==='pause'?'Pausa até '+new Date(data.pauseUntil).toLocaleTimeString('pt-BR')+'.':'Inicie o trabalho para começar a observação por GPS.';
+  $('detail').textContent=data.status==='work'?(data.geofence&&data.geofence.passed?'Área-base liberada. Aguardando velocidade acima de 7 km/h.':'Aguardando sair do raio de 200 metros do ponto inicial.') :data.status==='trip'?'Corrida em andamento. Após 2 minutos parado, o VINCI perguntará se terminou.':data.status==='pause'?'Pausa até '+new Date(data.pauseUntil).toLocaleTimeString('pt-BR')+'.':'Inicie o trabalho para marcar o ponto-base por GPS.';
   $('start').disabled=data.status!=='off';$('pause').disabled=!['work','trip'].includes(data.status);$('resume').disabled=data.status!=='pause';
   $('summary').textContent=data.trips.length?data.trips.length+' corrida(s) finalizada(s) · '+metersText(data.trips.reduce((s,t)=>s+(t.meters||0),0))+' observados.':'Nenhuma corrida finalizada.';
  }
@@ -80,7 +80,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
  function showAlert(){alertOpen=true;$('alert').style.display='block';}
  function hideAlert(){alertOpen=false;$('alert').style.display='none';}
  function startTrip(){
-  data.currentTrip={startedAt:now(),startLocal:local(),meters:0};setStatus('trip');addEvent('Possível início de corrida');
+  data.firstTripStarted=true;data.currentTrip={startedAt:now(),startLocal:local(),meters:0};sessionMeters=0;$('distance').textContent='0 m';setStatus('trip');addEvent('Corrida iniciada: velocidade acima de 7 km/h após sair da área-base ou em deslocamento posterior');
  }
  function finishTrip(){
   if(!data.currentTrip){setStatus('work');return;}
@@ -94,6 +94,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
   watch=navigator.geolocation.watchPosition(pos=>{
    const p={lat:pos.coords.latitude,lon:pos.coords.longitude,acc:pos.coords.accuracy,speed:pos.coords.speed,ts:pos.timestamp||Date.now()};
    const kmh=p.speed==null?null:p.speed*3.6;$('gps').textContent='OK ±'+Math.round(p.acc)+'m';$('speed').textContent=kmh===null?'--':kmh.toFixed(1);
+   if(!data.geofence&&data.status==='work'&&p.acc<=cfg.maxAccuracy){data.geofence={lat:p.lat,lon:p.lon,radius:cfg.fenceRadius,passed:false,createdAt:now()};addEvent('Ponto-base GPS registrado para início do expediente',{radiusMeters:cfg.fenceRadius,accuracyMeters:Math.round(p.acc)});render();}
    let delta=0;
    if(last&&p.acc<=cfg.maxAccuracy&&last.acc<=cfg.maxAccuracy){
     const dt=Math.max(0.5,(p.ts-last.ts)/1000),d=haversine(last,p),derivedSpeed=d/dt;
@@ -101,14 +102,15 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
     const reportedSpeed=p.speed==null?null:p.speed;
     const speedEvidence=derivedSpeed>=cfg.minDerivedSpeed||(reportedSpeed!==null&&reportedSpeed>=cfg.minGpsSpeed);
     const credible=d>=uncertainty&&d<=cfg.maxJump&&speedEvidence;
-    if(credible){delta=d;sessionMeters+=d;if(data.currentTrip)data.currentTrip.meters+=d;}
+    if(credible){delta=d;if(data.status==='trip'&&data.currentTrip){sessionMeters+=d;data.currentTrip.meters+=d;}}
     last=p;
    }else if(!last||p.acc<=cfg.maxAccuracy){last=p;}
    $('distance').textContent=metersText(sessionMeters);
    if(data.status==='pause'){if(Date.now()>=data.pauseUntil){data.pauseUntil=null;setStatus('work');addEvent('Pausa de 60 minutos encerrada automaticamente');}return;}
    if(!['work','trip'].includes(data.status))return;
-   const moving=kmh!==null?kmh>=cfg.moveKmh:delta>=4;
-   if(data.status==='work'&&moving){startTrip();return;}
+   const moving=kmh!==null?kmh>cfg.moveKmh:delta>=4;
+   if(data.status==='work'&&data.geofence&&!data.geofence.passed){const fromBase=haversine(data.geofence,p);if(fromBase>data.geofence.radius){data.geofence.passed=true;addEvent('Saída do raio da área-base detectada',{distanceMeters:Math.round(fromBase),radiusMeters:data.geofence.radius});render();}}
+   if(data.status==='work'&&moving&&((data.firstTripStarted===true)||(data.geofence&&data.geofence.passed))){startTrip();return;}
    if(data.status==='trip'){
     if(moving){stopSince=null;$('stopped').textContent='--';}
     else{if(stopSince===null)stopSince=Date.now();const elapsed=Date.now()-stopSince;$('stopped').textContent=fmtMs(elapsed);if(elapsed>=cfg.stopMs&&!alertOpen){$('alertTitle').textContent='Possível fim de corrida';$('alertText').textContent='O veículo está parado há pelo menos 2 minutos. A corrida terminou ou você continua?';showAlert();}}
@@ -121,7 +123,7 @@ button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn
  $('resume').onclick=()=>{if(data.status!=='pause')return;data.pauseUntil=null;last=null;stopSince=null;addEvent('Trabalho retomado manualmente');setStatus('work');};
  $('yes').onclick=()=>{finishTrip();hideAlert();};
  $('no').onclick=()=>{addEvent('Motorista confirmou que continua trabalhando');stopSince=null;hideAlert();$('stopped').textContent='--';};
- $('export').onclick=()=>{const payload={app:'VINCI',version:'R04',exportedAt:now(),data};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='vinci-historico-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ $('export').onclick=()=>{const payload={app:'VINCI',version:'R05',exportedAt:now(),data};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='vinci-historico-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
  $('clear').onclick=()=>{if(confirm('Apagar os dados R02 salvos neste aparelho? A exportação é recomendada antes. Os dados R01 não serão apagados.')){localStorage.removeItem(KEY);data=fresh();sessionMeters=0;stopSince=null;last=null;hideAlert();render();renderLog();$('distance').textContent='0 m';$('stopped').textContent='--';}};
  document.addEventListener('visibilitychange',()=>{if(document.hidden&&data.status!=='off')addEvent('Página saiu de primeiro plano; GPS pode ser suspenso pelo navegador');});
  render();renderLog();

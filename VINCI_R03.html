@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>VINCI R03</title>
+<style>
+:root{color-scheme:dark;--bg:#101827;--panel:#1b2638;--muted:#9eacc0;--line:#334158;--accent:#53d6a0;--warn:#f5c56b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f7fb;font:16px system-ui,sans-serif;padding:18px;max-width:620px;margin:auto}
+h1{margin:4px 0;font-size:30px;letter-spacing:1px}p{color:var(--muted);line-height:1.4}.sub{margin-top:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0}
+.status{font-size:20px;font-weight:700}.small{font-size:13px;color:var(--muted)}
+button{width:100%;padding:15px 12px;margin:6px 0;border:0;border-radius:12px;font-size:16px;font-weight:700;background:var(--accent);color:#10251d}
+button.secondary{background:#34445d;color:#fff}button.warn{background:var(--warn);color:#30230a}button:disabled{opacity:.4}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.metric{font-size:23px;font-weight:700;overflow-wrap:anywhere}.metric-label{font-size:12px;color:var(--muted)}
+#alert{display:none;border:1px solid var(--warn);background:#3b321f;border-radius:12px;padding:14px;margin:12px 0}
+#log{max-height:300px;overflow:auto;font-size:13px}.entry{padding:9px 0;border-bottom:1px solid var(--line)}
+.notice{border-left:3px solid var(--warn);padding-left:10px}
+</style>
+</head>
+<body>
+<h1>VINCI</h1><p class="sub">Registro semiautomático de corridas · R03</p>
+<section class="panel">
+ <div class="small">ESTADO ATUAL</div><div id="status" class="status">Fora de expediente</div>
+ <p id="detail">Inicie o trabalho para começar a observação por GPS.</p>
+ <button id="start">INICIAR TRABALHO</button>
+ <button id="pause" class="secondary" disabled>ENTRAR EM PAUSA (60 MIN)</button>
+ <button id="resume" class="secondary" disabled>RETOMAR TRABALHO</button>
+</section>
+<div id="alert">
+ <strong id="alertTitle">Possível fim de corrida</strong>
+ <p id="alertText">O veículo está parado há algum tempo. Confirme se a corrida terminou.</p>
+ <button id="yes">SIM, FINALIZEI A CORRIDA</button>
+ <button id="no" class="secondary">NÃO, CONTINUO TRABALHANDO</button>
+</div>
+<section class="panel grid">
+ <div><div class="metric" id="speed">--</div><div class="metric-label">VELOCIDADE (km/h)</div></div>
+ <div><div class="metric" id="gps">Aguardando</div><div class="metric-label">GPS</div></div>
+ <div><div class="metric" id="distance">0 m</div><div class="metric-label">DISTÂNCIA OBSERVADA</div></div>
+ <div><div class="metric" id="stopped">--</div><div class="metric-label">TEMPO PARADO</div></div>
+</section>
+<section class="panel">
+ <strong>HISTÓRICO DESTA SESSÃO</strong>
+ <div id="summary" class="small">Nenhuma corrida finalizada.</div>
+ <div id="log" class="small">Nenhum registro ainda.</div>
+ <button id="export" class="secondary">EXPORTAR HISTÓRICO (.JSON)</button>
+ <button id="clear" class="secondary">APAGAR DADOS DESTE APARELHO</button>
+</section>
+<p class="small notice">R03: filtro GPS reforçado para evitar distância falsa por oscilação do sinal. Os dados ficam neste aparelho. O GPS só é observado enquanto esta página permanece aberta e o navegador permite a localização. Mantenha a tela/página ativa durante o expediente. Ainda não é monitoramento Android contínuo. A detecção é uma sugestão: confirme cada fim de corrida.</p>
+<script>
+(()=> {
+ const $=id=>document.getElementById(id),KEY='vinci_r02_data',OLD='vinci_r01_data';
+ const cfg={stopMs:8*60*1000,moveKmh:7,pauseMs:60*60*1000,maxAccuracy:20,maxJump:250,minStep:8,minDerivedSpeed:1.5,minGpsSpeed:2.0};
+ const fresh=()=>({status:'off',events:[],trips:[],workStartedAt:null,pauseUntil:null,currentTrip:null});
+ function load(){
+  try{const saved=localStorage.getItem(KEY);if(saved)return {...fresh(),...JSON.parse(saved)};}catch(e){}
+  const d=fresh();
+  try{const old=JSON.parse(localStorage.getItem(OLD)||'null');if(old&&Array.isArray(old.events)){d.events=old.events.slice();d.events.push({type:'Migração dos registros R01 para R02',at:new Date().toISOString(),local:new Date().toLocaleString('pt-BR')});if(old.state==='working'||old.state==='trip'){d.status='work';d.workStartedAt=new Date().toISOString();}else if(old.state==='pause'){d.status='pause';d.pauseUntil=Date.now()+cfg.pauseMs;}}}catch(e){}
+  return d;
+ }
+ let data=load(),watch=null,last=null,stopSince=null,alertOpen=false,lastTick=Date.now(),sessionMeters=0;
+ const save=()=>localStorage.setItem(KEY,JSON.stringify(data));
+ const now=()=>new Date().toISOString(),local=()=>new Date().toLocaleString('pt-BR');
+ const fmtMs=ms=>{const m=Math.max(0,Math.floor(ms/60000));return Math.floor(m/60)+'h '+(m%60)+'min';};
+ function addEvent(type,extra={}){data.events.unshift({type,at:now(),local:local(),...extra});save();renderLog();}
+ function metersText(m){return m>=1000?(m/1000).toFixed(2)+' km':Math.round(m)+' m';}
+ function haversine(a,b){const R=6371000,rad=x=>x*Math.PI/180,d1=rad(b.lat-a.lat),d2=rad(b.lon-a.lon),v=Math.sin(d1/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(d2/2)**2;return 2*R*Math.asin(Math.sqrt(v));}
+ function setStatus(s){data.status=s;save();render();}
+ function render(){
+  const names={off:'Fora de expediente',work:'Trabalhando',pause:'Em pausa',trip:'Corrida em andamento'};
+  $('status').textContent=names[data.status]||'Fora de expediente';
+  $('detail').textContent=data.status==='work'?'Aguardando deslocamento para identificar uma corrida.':data.status==='trip'?'Deslocamento detectado. Aguardando uma parada para sugerir o fim da corrida.':data.status==='pause'?'Pausa até '+new Date(data.pauseUntil).toLocaleTimeString('pt-BR')+'.':'Inicie o trabalho para começar a observação por GPS.';
+  $('start').disabled=data.status!=='off';$('pause').disabled=!['work','trip'].includes(data.status);$('resume').disabled=data.status!=='pause';
+  $('summary').textContent=data.trips.length?data.trips.length+' corrida(s) finalizada(s) · '+metersText(data.trips.reduce((s,t)=>s+(t.meters||0),0))+' observados.':'Nenhuma corrida finalizada.';
+ }
+ function renderLog(){
+  $('log').innerHTML=data.events.length?data.events.slice(0,60).map(e=>{const d=document.createElement('div');d.className='entry';const b=document.createElement('b');b.textContent=e.type;const small=document.createElement('div');small.textContent=e.local||e.at;d.append(b,small);return d.outerHTML;}).join(''):'Nenhum registro ainda.';
+ }
+ function showAlert(){alertOpen=true;$('alert').style.display='block';}
+ function hideAlert(){alertOpen=false;$('alert').style.display='none';}
+ function startTrip(){
+  data.currentTrip={startedAt:now(),startLocal:local(),meters:0};setStatus('trip');addEvent('Possível início de corrida');
+ }
+ function finishTrip(){
+  if(!data.currentTrip){setStatus('work');return;}
+  const t={...data.currentTrip,finishedAt:now(),finishLocal:local(),durationMs:Date.now()-Date.parse(data.currentTrip.startedAt)};
+  data.trips.unshift(t);data.currentTrip=null;stopSince=null;sessionMeters=0;setStatus('work');addEvent('Corrida finalizada',{meters:t.meters,durationMs:t.durationMs});$('stopped').textContent='--';render();
+ }
+ function startGps(){
+  if(!navigator.geolocation){$('gps').textContent='Indisponível';return;}
+  if(watch!==null)navigator.geolocation.clearWatch(watch);
+  $('gps').textContent='Solicitando…';
+  watch=navigator.geolocation.watchPosition(pos=>{
+   const p={lat:pos.coords.latitude,lon:pos.coords.longitude,acc:pos.coords.accuracy,speed:pos.coords.speed,ts:pos.timestamp||Date.now()};
+   const kmh=p.speed==null?null:p.speed*3.6;$('gps').textContent='OK ±'+Math.round(p.acc)+'m';$('speed').textContent=kmh===null?'--':kmh.toFixed(1);
+   let delta=0;
+   if(last&&p.acc<=cfg.maxAccuracy&&last.acc<=cfg.maxAccuracy){
+    const dt=Math.max(0.5,(p.ts-last.ts)/1000),d=haversine(last,p),derivedSpeed=d/dt;
+    const uncertainty=Math.max(cfg.minStep,(p.acc+last.acc)*1.0);
+    const reportedSpeed=p.speed==null?null:p.speed;
+    const credible=d>=uncertainty&&d<=cfg.maxJump&&derivedSpeed>=cfg.minDerivedSpeed&&(reportedSpeed===null||reportedSpeed>=cfg.minGpsSpeed);
+    if(credible){delta=d;sessionMeters+=d;if(data.currentTrip)data.currentTrip.meters+=d;last=p;}
+   }else if(!last||p.acc<=cfg.maxAccuracy){last=p;}
+   $('distance').textContent=metersText(sessionMeters);
+   if(data.status==='pause'){if(Date.now()>=data.pauseUntil){data.pauseUntil=null;setStatus('work');addEvent('Pausa de 60 minutos encerrada automaticamente');}return;}
+   if(!['work','trip'].includes(data.status))return;
+   const moving=kmh!==null?kmh>=cfg.moveKmh:delta>=4;
+   if(data.status==='work'&&moving){startTrip();return;}
+   if(data.status==='trip'){
+    if(moving){stopSince=null;$('stopped').textContent='--';}
+    else{if(stopSince===null)stopSince=Date.now();const elapsed=Date.now()-stopSince;$('stopped').textContent=fmtMs(elapsed);if(elapsed>=cfg.stopMs&&!alertOpen){$('alertTitle').textContent='Possível fim de corrida';$('alertText').textContent='O veículo está parado há pelo menos 8 minutos. Você terminou esta corrida?';showAlert();}}
+   }
+   save();
+  },err=>{$('gps').textContent='Erro '+err.code;addEvent('Falha na leitura do GPS',{message:err.message});},{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+ }
+ $('start').onclick=()=>{if(data.status!=='off')return;data.workStartedAt=now();sessionMeters=0;last=null;stopSince=null;addEvent('Expediente iniciado');setStatus('work');startGps();};
+ $('pause').onclick=()=>{if(!['work','trip'].includes(data.status))return;if(data.status==='trip'&&data.currentTrip){addEvent('Corrida interrompida ao entrar em pausa',{meters:data.currentTrip.meters});data.currentTrip=null;}data.pauseUntil=Date.now()+cfg.pauseMs;stopSince=null;addEvent('Pausa de 60 minutos iniciada');setStatus('pause');};
+ $('resume').onclick=()=>{if(data.status!=='pause')return;data.pauseUntil=null;last=null;stopSince=null;addEvent('Trabalho retomado manualmente');setStatus('work');};
+ $('yes').onclick=()=>{finishTrip();hideAlert();};
+ $('no').onclick=()=>{addEvent('Motorista confirmou que continua trabalhando');stopSince=null;hideAlert();$('stopped').textContent='--';};
+ $('export').onclick=()=>{const payload={app:'VINCI',version:'R03',exportedAt:now(),data};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='vinci-historico-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ $('clear').onclick=()=>{if(confirm('Apagar os dados R02 salvos neste aparelho? A exportação é recomendada antes. Os dados R01 não serão apagados.')){localStorage.removeItem(KEY);data=fresh();sessionMeters=0;stopSince=null;last=null;hideAlert();render();renderLog();$('distance').textContent='0 m';$('stopped').textContent='--';}};
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&data.status!=='off')addEvent('Página saiu de primeiro plano; GPS pode ser suspenso pelo navegador');});
+ render();renderLog();
+ if(data.status!=='off'){if(data.status==='pause'&&Date.now()>=data.pauseUntil){data.status='work';data.pauseUntil=null;addEvent('Pausa encerrada durante página fechada');}startGps();save();}
+ setInterval(()=>{if(stopSince!==null&&data.status==='trip')$('stopped').textContent=fmtMs(Date.now()-stopSince);if(data.status==='pause'&&Date.now()>=data.pauseUntil){data.pauseUntil=null;setStatus('work');addEvent('Pausa de 60 minutos encerrada automaticamente');}},5000);
+})();
+</script>
+</body>
+</html>
